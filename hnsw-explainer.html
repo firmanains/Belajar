@@ -1,0 +1,296 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Peta HNSW</title>
+<style>
+:root{--bg:#f7f5ef;--card:#fff;--ink:#1d2430;--mute:#667085;--line:#d9d4c7;--acc:#2563eb;--hot:#e8590c;--ok:#15803d;--dead:#b91c1c}
+@media(prefers-color-scheme:dark){:root{--bg:#10141b;--card:#1a202b;--ink:#e7eaf0;--mute:#9aa4b5;--line:#313a49;--acc:#6ea8fe;--hot:#ff8a4c;--ok:#4ade80;--dead:#f87171}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 system-ui,sans-serif}
+main{max-width:880px;margin:auto;padding:24px 16px 80px}
+h1{margin:0 0 4px;font-size:30px}h2{margin:44px 0 8px;font-size:21px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;margin:12px 0}
+svg{width:100%;height:auto;display:block;touch-action:manipulation}
+button{font:inherit;border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:8px;padding:6px 12px;margin:0 6px 6px 0;cursor:pointer}
+button.on{background:var(--acc);color:#fff;border-color:var(--acc)}
+input[type=range]{width:100%}
+small,.mute{color:var(--mute)}
+table{width:100%;border-collapse:collapse;font-size:14px}
+td,th{border-bottom:1px solid var(--line);padding:6px;text-align:left;vertical-align:top}
+details{border-bottom:1px solid var(--line);padding:6px 0}summary{cursor:pointer;font-weight:600}
+.flow{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.flow span{border:1px solid var(--line);border-radius:8px;padding:6px 10px;background:var(--card);font-size:14px}
+.warn{border-left:4px solid var(--hot);padding-left:12px}
+</style>
+</head>
+<body><main>
+<h1>Peta HNSW</h1>
+<p class="mute">Dari "apa itu vector search" sampai "apa yang aku teliti". Semua gambar interaktif memakai data mainan (kebanyakan 2 dimensi supaya bisa digambar). Ini ilustrasi, <b>bukan hasil eksperimen</b>.</p>
+
+<h2>0. Apa itu vector?</h2>
+<p><b>Vector</b>: <i>ilmiahnya</i>, deretan berurutan berisi d bilangan, yang bisa dipandang sebagai titik di ruang berdimensi d. <i>Simpelnya</i>: daftar angka, atau alamat sebuah data di peta.</p>
+<p><b>Dimensi (d)</b>: jumlah angka dalam daftar itu. <b>Embedding</b>: vector yang mewakili isi data, dibuat supaya data yang maknanya mirip letaknya berdekatan. <b>Embedding model</b>: program hasil latihan yang mengubah data menjadi embedding. <b>Vector database</b>: sistem untuk menyimpan vector dan mencari yang terdekat.</p>
+<div class="card">
+<p><b>Klik sebuah kalimat:</b></p><div id="vb"></div>
+<svg id="vs" viewBox="0 0 600 350"></svg>
+<div id="vt"></div>
+<p><small>Angka di sini <b>karanganku</b> dan hanya 2 dimensi supaya bisa digambar. Embedding model asli menghasilkan angka berbeda dengan dimensi jauh lebih banyak.</small></p>
+</div>
+<div class="flow"><span>kalimat</span>→<span>embedding model</span>→<span>vector [angka, angka, …]</span>→<span>disimpan sebagai titik</span>→<span>cari yang terdekat</span></div>
+<p>Di eksperimenmu datanya bukan kalimat. <b>SIFT1M</b> berisi 1 juta vector 128 dimensi yang menggambarkan potongan kecil <b>gambar</b>. Vector-nya sudah jadi, jadi kamu tidak perlu embedding model. Cara mencarinya sama.</p>
+
+<h2>0b. Vector database dari ujung ke ujung</h2>
+<p><b>Vector database</b>: <i>ilmiahnya</i>, sistem penyimpanan yang mengelola vector beserta data aslinya dan mendukung <b>similarity search</b> (pencarian berdasarkan kedekatan jarak) lewat sebuah <b>index</b>. <i>Simpelnya</i>: database yang bisa menjawab "cari yang paling mirip dengan ini".</p>
+<p>Ada tiga alur. Contoh kasus: kamu menyimpan kalimat-kalimat dari bagian 0.</p>
+<div class="card">
+<p><b>① Simpan (insert)</b></p>
+<div class="flow"><span>teks: "It is a sunny day."</span>→<span>embedding model</span>→<span>vector [7.4, 7.2]</span>→<span>simpan baris: ID 2, teks, vector</span>→<span style="border-color:var(--acc)"><b>index (HNSW)</b>: tambah node 2, sambungkan ke beberapa neighbor</span></div>
+<p style="margin-top:16px"><b>② Cari (search)</b></p>
+<div class="flow"><span>query: "Is it sunny today?"</span>→<span>embedding model yang <b>sama</b></span>→<span>vector query, misal [7.8, 7.6]</span>→<span style="border-color:var(--acc)"><b>index (HNSW)</b>: cari node terdekat</span>→<span>dapat ID 1 dan 2</span>→<span>ambil teks aslinya, kirim ke user</span></div>
+<p style="margin-top:16px"><b>③ Hapus (delete)</b></p>
+<div class="flow"><span>hapus ID 2</span>→<span>baris data dihapus</span>→<span style="border-color:var(--hot)"><b>index (HNSW)</b>: node 2 ditandai tombstone, belum dibongkar</span>→<span>nanti: <b>compaction</b> / rebuild membersihkan</span></div>
+</div>
+<table>
+<tr><th>ID</th><th>Teks asli</th><th>Vector (contoh karangan)</th></tr>
+<tr><td>1</td><td>Today the weather is sunny.</td><td>[8, 8]</td></tr>
+<tr><td>2</td><td>It is a sunny day.</td><td>[7.4, 7.2]</td></tr>
+<tr><td>3</td><td>I love eating fried rice.</td><td>[2, 2.5]</td></tr>
+</table>
+<p><b>Index</b> (struktur data tambahan supaya pencarian tidak memeriksa semua baris) hanya menyimpan vector dan ID. Teks asli disimpan terpisah. Mirip B-tree index di MySQL: index menunjuk ke baris, bukan menyimpan seluruh isinya.</p>
+<p><b>Posisimu:</b> halaman ini membahas kotak biru (bagaimana index mencari) dan kotak oranye (apa yang terjadi saat delete). Embedding model <b>tidak</b> diteliti, karena SIFT1M sudah berupa vector jadi.</p>
+<p class="mute"><small>Contoh vector query [7.8, 7.6] juga karangan. Nilai sebenarnya tergantung embedding model.</small></p>
+
+<h2>1. Masalahnya: cari yang paling mirip</h2>
+<p>Teks atau gambar diubah menjadi <b>vector</b> (deretan angka). Yang mirip letaknya berdekatan. <b>Klik di mana saja</b> untuk menaruh query ★.</p>
+<div class="card"><svg id="s1" viewBox="0 0 600 300"></svg><div id="t1"></div></div>
+<p><b>Brute force</b> menghitung jarak ke semua titik: biayanya O(n·d). Hasilnya pasti benar, jadi dipakai sebagai <b>ground truth</b>. <b>ANN</b> (approximate nearest neighbor) hanya memeriksa sebagian, lebih cepat tapi bisa meleset.</p>
+
+<h2>1b. Brute force vs ANN, dihitung manual</h2>
+<p><b>Neighbor di graph</b> = titik yang tersambung edge (dibuat saat build). <b>Nearest neighbor</b> = titik berjarak paling kecil ke query (baru diketahui saat search). Keduanya berbeda.</p><p>Query ★ = (2,2), k = 3. Jarak = L2 kuadrat: (x1−x2)² + (y1−y2)². Urutannya sama dengan L2 biasa.</p><table><tr><th>Titik</th><th>Koordinat</th><th>Jarak ke ★</th></tr><tr><td>A</td><td>(3,2)</td><td>1</td></tr><tr><td>B</td><td>(2,4)</td><td>4</td></tr><tr><td>C</td><td>(5,5)</td><td>18</td></tr><tr><td>D</td><td>(1,1)</td><td>2</td></tr><tr><td>E</td><td>(6,2)</td><td>16</td></tr><tr><td>F</td><td>(7,6)</td><td>41</td></tr></table><p><b>Brute force:</b> hitung keenam jarak, urutkan, ambil 3: <b>A, D, B</b> (hijau). Ini ground truth.</p><p><b>ANN dengan graph</b> (ANN = kategori metode; HNSW salah satunya). Mulai dari C, ef = 3. <b>Expand</b> = lihat semua neighbor graph suatu titik.</p><div class="card"><svg viewBox="0 0 440 340" style="max-width:440px;margin:auto"><line x1="280" y1="100" x2="340" y2="250" style="stroke:var(--mute);stroke-width:2"/><line x1="280" y1="100" x2="100" y2="150" style="stroke:var(--mute);stroke-width:2"/><line x1="100" y1="150" x2="160" y2="250" style="stroke:var(--mute);stroke-width:2"/><line x1="160" y1="250" x2="40" y2="300" style="stroke:var(--mute);stroke-width:2"/><line x1="340" y1="250" x2="400" y2="50" style="stroke:var(--mute);stroke-width:2"/><circle cx="160" cy="250" r="14" style="fill:var(--ok)"/><text x="160" y="255" text-anchor="middle" style="fill:var(--card);font-weight:700">A</text><circle cx="100" cy="150" r="14" style="fill:var(--ok)"/><text x="100" y="155" text-anchor="middle" style="fill:var(--card);font-weight:700">B</text><circle cx="280" cy="100" r="14" style="fill:var(--mute)"/><text x="280" y="105" text-anchor="middle" style="fill:var(--card);font-weight:700">C</text><circle cx="40" cy="300" r="14" style="fill:var(--ok)"/><text x="40" y="305" text-anchor="middle" style="fill:var(--card);font-weight:700">D</text><circle cx="340" cy="250" r="14" style="fill:var(--mute)"/><text x="340" y="255" text-anchor="middle" style="fill:var(--card);font-weight:700">E</text><circle cx="400" cy="50" r="14" style="fill:var(--mute)"/><text x="400" y="55" text-anchor="middle" style="fill:var(--card);font-weight:700">F</text><text x="100" y="258" text-anchor="middle" style="fill:var(--hot);font-size:26px">★</text></svg><table><tr><th>Langkah</th><th>Expand</th><th>Jarak baru dihitung</th><th>3 terbaik sementara</th></tr><tr><td>0</td><td>–</td><td>C</td><td>C</td></tr><tr><td>1</td><td>C</td><td>E, B</td><td>B, E, C</td></tr><tr><td>2</td><td>B</td><td>A</td><td>A, B, E</td></tr><tr><td>3</td><td>A</td><td>D</td><td>A, D, B</td></tr></table><p>Berhenti karena sisa candidate lebih jauh dari yang terburuk (B = 4). Benar semua, dan F tidak pernah dihitung.</p></div><p><b>Bagaimana ANN meleset:</b> edge A–D diganti F–D.</p><div class="card"><svg viewBox="0 0 440 340" style="max-width:440px;margin:auto"><line x1="280" y1="100" x2="340" y2="250" style="stroke:var(--mute);stroke-width:2"/><line x1="280" y1="100" x2="100" y2="150" style="stroke:var(--mute);stroke-width:2"/><line x1="100" y1="150" x2="160" y2="250" style="stroke:var(--mute);stroke-width:2"/><line x1="400" y1="50" x2="40" y2="300" style="stroke:var(--mute);stroke-width:2"/><line x1="340" y1="250" x2="400" y2="50" style="stroke:var(--mute);stroke-width:2"/><circle cx="160" cy="250" r="14" style="fill:var(--ok)"/><text x="160" y="255" text-anchor="middle" style="fill:var(--card);font-weight:700">A</text><circle cx="100" cy="150" r="14" style="fill:var(--ok)"/><text x="100" y="155" text-anchor="middle" style="fill:var(--card);font-weight:700">B</text><circle cx="280" cy="100" r="14" style="fill:var(--mute)"/><text x="280" y="105" text-anchor="middle" style="fill:var(--card);font-weight:700">C</text><circle cx="40" cy="300" r="14" style="fill:var(--ok)"/><text x="40" y="305" text-anchor="middle" style="fill:var(--card);font-weight:700">D</text><circle cx="340" cy="250" r="14" style="fill:var(--mute)"/><text x="340" y="255" text-anchor="middle" style="fill:var(--card);font-weight:700">E</text><circle cx="400" cy="50" r="14" style="fill:var(--mute)"/><text x="400" y="55" text-anchor="middle" style="fill:var(--card);font-weight:700">F</text><text x="100" y="258" text-anchor="middle" style="fill:var(--hot);font-size:26px">★</text></svg><table><tr><th>Langkah</th><th>Expand</th><th>Jarak baru dihitung</th><th>3 terbaik sementara</th></tr><tr><td>0</td><td>–</td><td>C</td><td>C</td></tr><tr><td>1</td><td>C</td><td>E, B</td><td>B, E, C</td></tr><tr><td>2</td><td>B</td><td>A</td><td>A, B, E</td></tr><tr><td>3</td><td>A</td><td>–</td><td>A, B, E</td></tr><tr><td>4</td><td>E</td><td>F (41, ditolak)</td><td>A, B, E</td></tr></table><p>F tidak di-expand, jadi D tidak pernah ditemukan. <b>recall@3 = 2/3</b>. Sambungan yang rusak bisa membuat titik dekat sulit dicapai; ini kaitannya dengan delete.</p></div><p class="warn"><b>Salah paham yang sering:</b></p><ul><li>ANN <b>tidak</b> hanya memeriksa titik dekat. Titik jauh (C, E) juga dihitung di perjalanan.</li><li>Garis hijau di bagian 1 <b>bukan</b> ANN, melainkan ground truth.</li><li>Hasil ANN <b>tidak</b> pasti salah. Bisa benar semua, hanya tidak dijamin.</li><li>Edge menghubungkan antar data. Query tidak masuk graph.</li><li>ef <b>bukan</b> jumlah titik yang diperiksa, melainkan ukuran daftar candidate.</li><li>Graph contoh ini dipasang manual dan satu layer, bukan hasil HNSW.</li></ul><p><b>Cek sendiri:</b> (1) Di contoh kedua, apa yang terjadi kalau ef = 6? (2) Untuk 1 juta vector, berapa perhitungan jarak brute force untuk 1 query, dan untuk 10.000 query?</p>
+
+<h2>1c. Animasi: brute force vs ANN</h2>
+<p>Data sama dengan 1b (ef = 3, k = 3). Garis biru putus-putus = jarak dari ★ yang baru dihitung (bukan edge). Node biru = baru dihitung, abu-abu pekat = sudah dihitung, pucat = belum disentuh, hijau = jawaban akhir.</p>
+<div class="card">
+<button id="anPlay">▶ Putar</button><button id="anNext">Satu langkah</button><button id="anReset">Ulang</button><button id="anBad">Graph: normal</button>
+<div style="display:flex;flex-wrap:wrap;gap:12px">
+<div style="flex:1 1 300px"><b>Brute force</b><svg id="anL" viewBox="0 0 440 340"></svg><div id="anLt"></div></div>
+<div style="flex:1 1 300px"><b>ANN (graph)</b><svg id="anR" viewBox="0 0 440 340"></svg><div id="anRt"></div></div>
+</div></div>
+
+<h2>2. HNSW: peta bertingkat</h2>
+<p><b>HNSW</b> (Hierarchical Navigable Small World) adalah graph: tiap vector jadi <b>node</b>, dihubungkan <b>edge</b> ke beberapa neighbor. Bayangkan jalan tol, jalan kota, lalu gang. Layer atas berisi sedikit node dengan lompatan jauh; layer 0 berisi semua node.</p>
+<div class="card">
+<h3 style="margin:0 0 8px">In plain English</h3>
+<p>Imagine you are looking for one house in a big country, and you can only move between places that are connected by a road.</p>
+<p>You start on a <b>highway map</b> (Layer 3). It shows only a few big cities. You keep driving to whichever neighbouring city is closer to the house you want. When none of the neighbouring cities is any closer, you stop using this map.</p>
+<p>Staying in the same city, you switch to a <b>regional map</b> (Layer 2), then a <b>town map</b> (Layer 1). It shows more towns and more roads, so you can get closer. Again you move until no neighbouring town is closer.</p>
+<p>Finally you open the <b>street map</b> (Layer 0), which shows every single house. You walk from neighbour to neighbour until you reach the closest one you can find.</p>
+<p>The answer is usually good, but not guaranteed: if the only road to the best house goes through a place that looks far away, you may never take it.</p>
+<hr>
+<p><i>Versi Indonesia:</i> Bayangkan mencari satu rumah, dan kamu hanya bisa pindah lewat jalan yang tersambung. Mulai dari peta jalan tol yang cuma memuat sedikit kota besar, terus pindah ke kota tetangga yang lebih dekat ke tujuan. Kalau tidak ada yang lebih dekat, dari kota yang sama kamu ganti ke peta wilayah yang lebih rinci, lalu peta kota, lalu ke peta gang yang memuat semua rumah. Jawabannya biasanya bagus, tapi tidak dijamin yang paling dekat.</p>
+<p><small>Padanan: house/city = <b>node</b> (satu data), road = <b>edge</b> (sambungan antar node), map = <b>layer</b> (lapisan graph), tujuan = <b>query</b> (data yang dicarikan neighbor-nya). Di HNSW asli, layer 0 menyimpan beberapa candidate sekaligus (ef), tidak hanya satu.</small></p>
+</div>
+<div class="card" id="hw">
+<button id="hwPrev">◀ Mundur</button><button id="hwNext">Maju ▶</button><button id="hwPlay">Putar otomatis</button><button id="hwReset">Ulang</button>
+<div id="hwText" style="min-height:11.5em;border-left:4px solid var(--acc);padding:0 12px;margin:8px 0"></div>
+<svg id="hwSvg" viewBox="0 0 1920 1500" style="background:#fff;border-radius:10px;cursor:crosshair"></svg>
+<p><small>
+<b style="color:#7048a8">● Q</b> query (data yang dicarikan neighbor-nya) · <b style="color:#e8590c">★</b> letak query pada tiap layer ·
+<b style="color:#2563eb">● biru</b> posisi sekarang · <b style="color:#d99a1e">● kuning</b> neighbor yang sedang dibandingkan ·
+<b style="color:#15803d">● hijau</b> jawaban · garis biru tebal = lompatan yang sudah dilakukan · garis putus-putus = node yang sama di layer lain.<br>
+Angka di bawah node = jaraknya ke ★ (satuan gambar). <b>Klik di gambar</b> untuk memindahkan query. Gambar ini dipasang manual untuk ilustrasi.
+</small></p>
+</div>
+<ol>
+<li>Mulai dari <b>entry point</b> di layer teratas.</li>
+<li><b>Greedy search</b>: pindah ke neighbor yang paling dekat dengan query.</li>
+<li>Tidak ada yang lebih dekat? Turun satu layer, mulai dari node yang sama.</li>
+<li>Di layer 0, cari lebih teliti dengan daftar candidate sebesar <b>ef</b>.</li>
+</ol>
+<p><small>Di animasi ini layer 0 juga greedy (setara ef=1) supaya mudah diikuti. ef dicoba di bagian 3.</small></p>
+<p><b>Saat membangun index:</b> tiap node diundi level tertingginya (<code>l = floor(−ln(U) · mL)</code>, U acak antara 0 dan 1, biasanya <code>mL = 1/ln M</code>). Lalu node dicari tempatnya dengan search yang sama, memakai <b>efConstruction</b> candidate, dan disambungkan ke paling banyak <b>M</b> neighbor terpilih. Pemilihannya mengutamakan arah yang beragam, bukan sekadar yang terdekat.</p>
+
+<h2>3. Knob utama: ef dan recall</h2>
+<p><b>recall@10</b> = berapa dari 10 nearest neighbor yang sebenarnya berhasil ditemukan. Geser ef (dihitung live pada 300 vector acak 24 dimensi, 40 query, satu layer).</p>
+<div class="card"><label>ef = <b id="efv">10</b><input id="ef" type="range" min="10" max="150" value="10"></label><div id="t3"></div></div>
+<p>Umumnya ef naik → lebih banyak node diperiksa → recall naik, tapi lebih lambat. Karena itu recall selalu dilaporkan bersama ef dan kecepatannya. Datanya mainan, jadi angkanya jangan dipakai menebak SIFT.</p>
+
+<h2>3b. Istilah kunci</h2>
+<table><tr><th>Istilah</th><th>Definisi ilmiah, lalu simpelnya</th><th>Asal</th></tr><tr><td><b>Node</b></td><td>Simpul dalam graph; di sini mewakili satu vector.<br><i>Simpelnya: Satu titik data.</i></td><td>graph umum</td></tr><tr><td><b>Edge</b></td><td>Relasi antara dua node yang bisa dilalui pencarian.<br><i>Simpelnya: Jalan antar titik.</i></td><td>graph umum</td></tr><tr><td><b>Neighbor</b></td><td>Node yang terhubung langsung lewat satu edge. Beda dengan nearest neighbor dari query.<br><i>Simpelnya: Teman yang tersambung langsung.</i></td><td>graph umum</td></tr><tr><td><b>Expand</b></td><td>Mengambil semua neighbor satu node dan mengevaluasi yang belum dikunjungi.<br><i>Simpelnya: Tanya: "temanmu siapa saja?"</i></td><td>algoritma graph search umum</td></tr><tr><td><b>Candidate</b></td><td>Node yang sudah dihitung jaraknya dan masih mungkin di-expand atau menjadi hasil.<br><i>Simpelnya: Calon jawaban.</i></td><td>algoritma search umum</td></tr><tr><td><b>Build</b></td><td>Tahap konstruksi index dari data.<br><i>Simpelnya: Menyusun petanya.</i></td><td>indexing umum</td></tr><tr><td><b>Search</b></td><td>Tahap menjalankan query terhadap index.<br><i>Simpelnya: Memakai petanya.</i></td><td>umum</td></tr><tr><td><b>Parameter</b></td><td>Nilai konfigurasi yang ditentukan sebelum algoritma dijalankan.<br><i>Simpelnya: Tombol setelan.</i></td><td>pemrograman umum</td></tr><tr><td><b>M</b></td><td>Jumlah koneksi yang dibuat untuk node baru dan acuan batas derajat (jumlah edge) node; di hnswlib lapisan terbawah boleh 2×M. Naik: recall cenderung naik, memori dan waktu build bertambah.<br><i>Simpelnya: Berapa banyak jalan yang boleh dimiliki tiap titik.</i></td><td>nama parameter HNSW</td></tr><tr><td><b>efConstruction</b></td><td>Ukuran daftar candidate dinamis saat mencari neighbor untuk node baru. Naik: kualitas sambungan cenderung naik, build lebih lama.<br><i>Simpelnya: Seberapa teliti memilih neighbor.</i></td><td>nama parameter HNSW</td></tr><tr><td><b>ef</b></td><td>Ukuran daftar candidate dinamis saat search; minimal k. Naik: recall cenderung naik, search lebih lambat. Tidak perlu build ulang.<br><i>Simpelnya: Seberapa lebar mencari jawaban.</i></td><td>nama parameter HNSW</td></tr></table><p><b>Recall</b> = bagian jawaban benar yang ditemukan (2 dari 3). <b>k</b> = jumlah jawaban yang diminta. <b>Layer</b> = lapisan graph; yang atas berisi sedikit node, yang terbawah semua node.</p>
+
+<h2>4. Delete: di sinilah masalahnya</h2>
+<p>Node bukan hanya data, tapi juga <b>jalur</b> ke node lain. Pilih pola dan strategi (20% dihapus):</p>
+<div class="card">
+<div><button data-p="random" class="on">Acak</button><button data-p="cluster">Terklaster</button></div>
+<div><button data-s="tomb" class="on">Tombstone (mark_deleted)</button><button data-s="rebuild">Full rebuild</button></div>
+<svg id="s4" viewBox="0 0 600 300"></svg><div id="t4"></div>
+</div>
+<table>
+<tr><th></th><th>Tombstone</th><th>Full rebuild</th></tr>
+<tr><td>Node terhapus</td><td>ditandai, masih dilewati, tidak masuk hasil</td><td>hilang, graph disusun ulang</td></tr>
+<tr><td>Biaya saat delete</td><td>murah</td><td>mahal</td></tr>
+<tr><td>Yang belum diketahui di eksperimenmu</td><td>efek ke recall@10 dan p99</td><td>lama rebuild</td></tr>
+</table>
+<p class="warn">Sengaja tidak ada angka recall di bagian ini. Tulis tebakanmu dulu: pola mana yang lebih merusak, dan kenapa?</p>
+
+<h2>5. Eksperimenmu</h2>
+<p><b>Pertanyaan:</b> pada 20% delete, apakah <i>pola</i> delete (acak vs terklaster) mengubah dampak tombstone terhadap recall@10 dan p99, dibanding full rebuild? Ini menguji dugaan <b>C-001</b> di vault: terklaster lebih merusak. Dugaan itu belum diuji.</p>
+<div class="flow"><span>100k vector SIFT1M</span>→<span>build (M=16, efC=200)</span>→<span>pilih 20% untuk dihapus</span>→<span>tombstone <i>atau</i> rebuild</span>→<span>ground truth baru dari yang tersisa</span>→<span>query pada beberapa ef</span>→<span>catat recall@10, p99</span></div>
+<table>
+<tr><th>Diubah-ubah</th><td>pola (acak, terklaster) × strategi (tombstone, rebuild) × beberapa ef</td></tr>
+<tr><th>Dijaga tetap</th><td>data, query, M, efConstruction, rasio delete, mesin, 1 thread</td></tr>
+<tr><th>Diukur</th><td>recall@10, p99 latency, waktu rebuild</td></tr>
+<tr><th>Diulang</th><td>3 seed (pilihan node/pusat cluster dan build)</td></tr>
+<tr><th>Cek kewarasan</th><td>ukur juga sebelum delete; ID terhapus tidak boleh muncul di hasil</td></tr>
+</table>
+<p><b>Terklaster</b> di sini: pilih satu titik pusat acak, hapus 20% vector yang paling dekat dengannya.</p>
+<p><b>Jebakan:</b> ground truth bawaan SIFT1M dihitung untuk 1 juta vector. Untuk subset 100k dan sesudah delete, kamu harus menghitung sendiri.</p>
+<p><b>Threats to validity</b> (batas kesimpulanmu): hanya 100k; hanya SIFT 128 dimensi; satu rasio delete; satu jenis definisi cluster; latency diukur dari Python; delete sekaligus, bukan streaming. Query yang jatuh di dalam dan di luar region terhapus bisa berbeda, sementara rata-rata menyembunyikannya.</p>
+<p><b>Hubungan ke arah risetmu:</b> kalau tahu kapan tombstone mulai merugikan, itu bahan untuk menjadwalkan <b>compaction</b> (membersihkan atau membangun ulang). Eksperimen ini belum menyentuh bagian distributed.</p>
+
+<h2>6. Kamus istilah</h2>
+<div class="card" id="gl"></div>
+</main>
+<script>
+const $=id=>document.getElementById(id),NS='http://www.w3.org/2000/svg';
+function rng(a){return()=>{a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
+const d2=(a,b)=>a.reduce((t,v,i)=>t+(v-b[i])**2,0);
+const cloud=(n,s)=>{const r=rng(s);return Array.from({length:n},()=>[15+r()*570,15+r()*270])};
+function el(p,tag,at){const e=document.createElementNS(NS,tag);for(const k in at)e.setAttribute(k,at[k]);p.appendChild(e);return e}
+const dot=(s,p,r,f)=>el(s,'circle',{cx:p[0],cy:p[1],r,style:'fill:'+f});
+const seg=(s,a,b,c,w)=>el(s,'line',{x1:a[0],y1:a[1],x2:b[0],y2:b[1],style:`stroke:${c};stroke-width:${w}`});
+const star=(s,q)=>el(s,'text',{x:q[0],y:q[1]+8,'text-anchor':'middle',style:'fill:var(--hot);font-size:24px'}).textContent='★';
+
+/* 1: brute force */
+const P1=cloud(80,3);
+function draw1(q){const s=$('s1');s.innerHTML='';const near=P1.map((p,i)=>i).sort((a,b)=>d2(P1[a],q)-d2(P1[b],q)).slice(0,5);
+P1.forEach(p=>seg(s,q,p,'var(--line)',.6));near.forEach(i=>seg(s,q,P1[i],'var(--ok)',2.5));
+P1.forEach((p,i)=>dot(s,p,near.includes(i)?6:3.5,near.includes(i)?'var(--ok)':'var(--mute)'));star(s,q);
+$('t1').innerHTML=`Brute force: <b>${P1.length}</b> perhitungan jarak untuk menemukan 5 terdekat (hijau).`}
+$('s1').addEventListener('click',e=>{const b=$('s1').getBoundingClientRect();draw1([(e.clientX-b.left)/b.width*600,(e.clientY-b.top)/b.height*300])});
+draw1([300,150]);
+
+
+/* 0: what is a vector */
+const VS=[['Today the weather is sunny.',[8,8]],['It is a sunny day.',[7.4,7.2]],['I love eating fried rice.',[2,2.5]],['Nasi goreng is my favourite food.',[2.8,1.7]],['The server returned an error.',[8.2,2]]];
+const vxy=v=>[70+v[0]*50,300-v[1]*27];
+function vecDraw(k){const s=$('vs');s.innerHTML='';
+for(let t=0;t<=10;t+=2){const [x]=vxy([t,0]),[,y]=vxy([0,t]);seg(s,[x,vxy([0,0])[1]],[x,vxy([0,10])[1]],'var(--line)',1);seg(s,[vxy([0,0])[0],y],[vxy([10,0])[0],y],'var(--line)',1);
+el(s,'text',{x,y:vxy([0,0])[1]+22,'text-anchor':'middle',style:'fill:var(--mute);font-size:13px'}).textContent=t;el(s,'text',{x:vxy([0,0])[0]-12,y:y+4,'text-anchor':'end',style:'fill:var(--mute);font-size:13px'}).textContent=t}
+el(s,'text',{x:330,y:vxy([0,0])[1]+40,'text-anchor':'middle',style:'fill:var(--mute);font-size:13px'}).textContent='angka ke-1';
+el(s,'text',{x:14,y:20,style:'fill:var(--mute);font-size:13px'}).textContent='angka ke-2';
+const d=i=>Math.sqrt(d2(VS[i][1],VS[k][1])),near=VS.map((_,i)=>i).filter(i=>i!==k).sort((a,b)=>d(a)-d(b))[0];
+seg(s,vxy(VS[k][1]),vxy(VS[near][1]),'var(--ok)',3);
+VS.forEach(([t,v],i)=>{const p=vxy(v);dot(s,p,i===k?15:12,i===k?'var(--acc)':i===near?'var(--ok)':'var(--hot)');el(s,'text',{x:p[0],y:p[1]+5,'text-anchor':'middle',style:'fill:#fff;font-weight:700'}).textContent=i+1;el(s,'text',{x:i===1?p[0]-20:p[0]+18,y:i===1?p[1]+24:p[1]-12,'text-anchor':i===1?'end':'start',style:'fill:var(--ink);font-size:13px'}).textContent='['+v.join(', ')+']'});
+$('vt').innerHTML=`<p>Kalimat ${k+1} → vector <b>[${VS[k][1].join(', ')}]</b> (d = 2).<br>Paling dekat: kalimat ${near+1}, "<b>${VS[near][0]}</b>" → [${VS[near][1].join(', ')}], jarak ${d(near).toFixed(1)}.</p><p class="mute">Cara menghitung jarak (L2 distance, jarak garis lurus): √((${VS[k][1][0]} − ${VS[near][1][0]})² + (${VS[k][1][1]} − ${VS[near][1][1]})²) = √(${((VS[k][1][0]-VS[near][1][0])**2).toFixed(2)} + ${((VS[k][1][1]-VS[near][1][1])**2).toFixed(2)}) = ${d(near).toFixed(2)}</p>`;
+VB.forEach((b,i)=>b.className=i===k?'on':'')}
+const VB=VS.map(([t],i)=>{const b=document.createElement('button');b.textContent=(i+1)+'. '+t;b.onclick=()=>vecDraw(i);$('vb').appendChild(b);return b});
+vecDraw(0);
+
+/* graph: insert one by one with diverse-neighbor heuristic */
+function pick(P,i,cand,m){const out=[];for(const c of cand.slice().sort((a,b)=>d2(P[a],P[i])-d2(P[b],P[i]))){if(out.length>=m)break;if(out.every(o=>d2(P[c],P[i])<d2(P[c],P[o])))out.push(c)}return out}
+function build(P,ids,m){const G={};const done=[];for(const i of ids){G[i]=pick(P,i,done,m);for(const j of G[i]){G[j].push(i);if(G[j].length>m*2)G[j]=pick(P,j,G[j],m*2)}done.push(i)}return G}
+
+/* 2: stacked layers */
+const HN={A:[395,214],B:[548,109],C:[675,214],D:[802,99],E:[1056,179],F:[1215,82],G:[1343,204],H:[1512,101],I:[1716,87]};
+const HT=[1196,830,463,80],HL=['ABCDEFGHI','BDEGH','BEH','BH'];
+const HE=['AB BD AC CD CE DE DF EG FH GH HI','BD DE DH BE EG GH','BE EH','BH'].map(x=>x.split(' '));
+let hq=[1270,195],hk=0,hf=[],ht=null;
+const hp=(n,l)=>[HN[n][0],HT[l]+HN[n][1]];
+const hd=n=>Math.hypot(HN[n][0]-hq[0],HN[n][1]-hq[1]),hr=n=>Math.round(hd(n)/10);
+const hnb=(n,l)=>HE[l].filter(e=>e.includes(n)).map(e=>e[0]===n?e[1]:e[0]);
+function hwFrames(){let cur='B',jumps=[];const f=[],seen=new Set(['B']);
+const add=(l,title,what,why,look=[],done=false)=>f.push({l,cur,title,what,why,look,done,jumps:[...jumps],seen:new Set(seen)});
+add(3,'Query masuk lewat entry point',`Pencarian selalu mulai dari <b>${cur}</b> di layer teratas. Jaraknya ke ★ = ${hr(cur)}.`,'<b>Entry point</b> = node awal yang tetap. Query belum tahu di mana nearest neighbor-nya.');
+for(let l=3;l>=0;l--){for(;;){const nb=hnb(cur,l);nb.forEach(n=>seen.add(n));
+const best=nb.reduce((a,b)=>hd(b)<hd(a)?b:a,cur);
+add(l,`Layer ${l}: lihat neighbor ${cur}`,`Neighbor ${cur} di layer ini: ${nb.map(n=>`<b>${n}</b> (jarak ${hr(n)})`).join(', ')}. Posisi sekarang ${cur} berjarak ${hr(cur)}.`,'Hanya node yang tersambung langsung (neighbor) yang bisa dilihat. Node lain belum diperiksa.',nb);
+if(best===cur)break;jumps.push([cur,best,l]);const old=cur;cur=best;
+add(l,`Layer ${l}: lompat ${old} → ${cur}`,`<b>${cur}</b> paling dekat ke ★ (${hr(cur)}, lebih kecil dari ${hr(old)}), jadi pindah ke sana.`,'Ini <b>greedy search</b> (pencarian serakah): selalu ambil yang paling dekat saat ini.')}
+if(l)add(l-1,`Turun ke layer ${l-1}`,`Tidak ada neighbor yang lebih dekat dari <b>${cur}</b>. Turun lewat garis putus-putus, tetap di node ${cur}.`,'Layer bawah memuat lebih banyak node dan sambungan, jadi mungkin ada yang lebih dekat.')}
+const truth=Object.keys(HN).reduce((a,b)=>hd(b)<hd(a)?b:a);
+add(0,`Selesai: jawabannya ${cur}`,`Di layer 0 tidak ada neighbor yang lebih dekat. Dihitung jaraknya: ${seen.size} dari 9 node. `+(truth===cur?`Cek brute force (periksa semua node): yang terdekat memang <b>${truth}</b>.`:`Cek brute force (periksa semua node): yang terdekat sebenarnya <b>${truth}</b>, jadi kali ini <b>meleset</b>.`),'Animasi ini hanya menyimpan 1 posisi (setara ef=1). HNSW asli menyimpan <b>ef</b> candidate di layer 0.',[],true);
+return f}
+function hwDraw(){const s=$('hwSvg'),f=hf[hk];s.innerHTML='';
+const txt=(x,y,t,sz,c)=>el(s,'text',{x,y,'text-anchor':'middle',style:`fill:${c};font-size:${sz}px;font-weight:700`}).textContent=t;
+for(let l=0;l<4;l++){const y=HT[l];el(s,'polygon',{points:`470,${y} 1905,${y} 1645,${y+294} 210,${y+294}`,style:`fill:${l===f.l?'#e8f0ff':'none'};stroke:${l===f.l?'#2563eb':'#222'};stroke-width:${l===f.l?8:4}`});
+txt(95,y+280,'Layer '+l,40,l===f.l?'#2563eb':'#444')}
+for(const n in HN){const top=HL.reduce((m,v,i)=>v.includes(n)?i:m,0);for(let l=0;l<top;l++)el(s,'line',{x1:HN[n][0],y1:hp(n,l+1)[1],x2:HN[n][0],y2:hp(n,l)[1],style:`stroke:${n===f.cur&&l===f.l?'#2563eb':'#999'};stroke-width:${n===f.cur&&l===f.l?10:3};stroke-dasharray:14 10`})}
+HE.forEach((es,l)=>es.forEach(e=>seg(s,hp(e[0],l),hp(e[1],l),'#555',3)));
+f.jumps.forEach(([a,b,l])=>seg(s,hp(a,l),hp(b,l),'#2563eb',14));
+f.look.forEach(n=>seg(s,hp(f.cur,f.l),hp(n,f.l),'#d99a1e',10));
+dot(s,[130,105],75,'#7048a8');txt(130,125,'Q',60,'#fff');seg(s,[200,125],hp('B',3),'#7048a8',hk===0?10:3);
+for(let l=0;l<4;l++){txt(hq[0],HT[l]+hq[1]+22,'★',l===f.l?80:50,l===f.l?'#e8590c':'#f3b899');
+for(const n of HL[l]){const here=l===f.l,pos=hp(n,l);
+const c=here&&n===f.cur?(f.done?'#15803d':'#2563eb'):here&&f.look.includes(n)?'#e8a735':'#cfd6e2';
+dot(s,pos,44,c);txt(pos[0],pos[1]+16,n,46,c==='#cfd6e2'?'#333':'#fff');
+if(here&&(n===f.cur||f.look.includes(n)))txt(pos[0],pos[1]+82,hr(n),36,'#111')}}
+$('hwText').innerHTML=`<p><small>Langkah ${hk+1} dari ${hf.length}</small><br><b>${f.title}</b></p><p>${f.what}</p><p class="mute"><b>Kenapa:</b> ${f.why}</p>`}
+function hwStop(){clearInterval(ht);ht=null;$('hwPlay').textContent='Putar otomatis'}
+function hwGo(k){hk=Math.max(0,Math.min(k,hf.length-1));hwDraw();if(hk===hf.length-1)hwStop()}
+function hwReset(){hwStop();hf=hwFrames();hwGo(0)}
+$('hwNext').onclick=()=>{hwStop();hwGo(hk+1)};$('hwPrev').onclick=()=>{hwStop();hwGo(hk-1)};$('hwReset').onclick=hwReset;
+$('hwPlay').onclick=()=>{if(ht)return hwStop();if(hk===hf.length-1)hwGo(0);ht=setInterval(()=>hwGo(hk+1),3500);$('hwPlay').textContent='Jeda'};
+$('hwSvg').addEventListener('click',e=>{const b=$('hwSvg').getBoundingClientRect(),x=(e.clientX-b.left)/b.width*1920,y=(e.clientY-b.top)/b.height*1500;
+const t=HT.find(t=>y>=t&&y<=t+294);if(t===undefined)return;hq=[x,y-t];hwReset()});
+hwReset();
+
+/* 3: beam search with ef */
+const hi=(n,s)=>{const r=rng(s);return Array.from({length:n},()=>Array.from({length:24},r))};
+const P3=hi(300,21),I3=P3.map((_,i)=>i),G3=build(P3,I3,3),Q3=hi(40,99);
+function beam(P,G,q,entry,ef){const d=i=>d2(P[i],q),seen=new Set([entry]),cand=[entry],res=[entry];
+while(cand.length){cand.sort((a,b)=>d(a)-d(b));const c=cand.shift();if(res.length>=ef&&d(c)>d(res[res.length-1]))break;
+for(const j of G[c]){if(seen.has(j))continue;seen.add(j);if(res.length<ef||d(j)<d(res[res.length-1])){cand.push(j);res.push(j);res.sort((a,b)=>d(a)-d(b));if(res.length>ef)res.pop()}}}
+return{res,seen:seen.size}}
+function draw3(){const ef=+$('ef').value;let hit=0,seen=0;for(const q of Q3){const truth=new Set(I3.slice().sort((a,b)=>d2(P3[a],q)-d2(P3[b],q)).slice(0,10));const r=beam(P3,G3,q,0,ef);hit+=r.res.slice(0,10).filter(i=>truth.has(i)).length;seen+=r.seen}
+$('efv').textContent=ef;const rc=hit/(Q3.length*10),sv=seen/Q3.length;
+const bar=(n,v,t,c)=>`<div>${n}: <b>${t}</b><div style="height:10px;border-radius:5px;background:var(--line)"><div style="height:10px;border-radius:5px;width:${v*100}%;background:var(--${c})"></div></div></div>`;
+$('t3').innerHTML=bar('recall@10 (mainan)',rc,rc.toFixed(3),'ok')+bar('node diperiksa per query',sv/300,Math.round(sv)+' dari 300','hot')}
+$('ef').oninput=draw3;draw3();
+
+/* 4: delete picture, no metrics on purpose */
+const P4=cloud(90,8),I4=P4.map((_,i)=>i),G4=build(P4,I4,3);let pat='random',str='tomb';
+function draw4(){const r=rng(4),n=18;const dead=new Set(pat==='random'?I4.map(i=>[r(),i]).sort((a,b)=>a[0]-b[0]).slice(0,n).map(x=>x[1]):I4.slice().sort((a,b)=>d2(P4[a],[200,140])-d2(P4[b],[200,140])).slice(0,n));
+const live=I4.filter(i=>!dead.has(i)),G=str==='tomb'?G4:build(P4,live,3),s=$('s4');s.innerHTML='';
+for(const i in G)G[i].forEach(j=>{const x=dead.has(+i)||dead.has(j);seg(s,P4[i],P4[j],x?'var(--dead)':'var(--line)',1.2)});
+(str==='tomb'?I4:live).forEach(i=>dot(s,P4[i],dead.has(i)?6:4,dead.has(i)?'var(--dead)':'var(--mute)'));
+$('t4').innerHTML=str==='tomb'?'Merah = tombstone. Masih ada di graph dan masih dilewati saat search, tapi tidak boleh jadi jawaban.':'Node terhapus sudah tidak ada. Edge disusun ulang dari node yang tersisa.';
+document.querySelectorAll('[data-p]').forEach(b=>b.className=b.dataset.p===pat?'on':'');document.querySelectorAll('[data-s]').forEach(b=>b.className=b.dataset.s===str?'on':'')}
+document.querySelectorAll('[data-p]').forEach(b=>b.onclick=()=>{pat=b.dataset.p;draw4()});document.querySelectorAll('[data-s]').forEach(b=>b.onclick=()=>{str=b.dataset.s;draw4()});draw4();
+
+/* glossary */
+[["Vector / embedding", "Representasi data sebagai deretan d bilangan; embedding adalah vector yang dibuat agar data mirip letaknya berdekatan.", "Sidik jari data dalam bentuk angka."], ["Dimensi (d)", "Jumlah komponen dalam satu vector (SIFT: 128).", "Berapa banyak angka per data."], ["L2 distance", "Jarak Euclidean: akar dari jumlah kuadrat selisih tiap komponen.", "Jarak garis lurus; makin kecil makin mirip."], ["kNN / ANN", "kNN: mencari k vector dengan jarak terkecil secara exact. ANN: aproksimasinya, tanpa jaminan semua hasil benar.", "Cari yang paling mirip: pasti benar (kNN) atau cepat tapi bisa meleset (ANN)."], ["Index", "Struktur data yang dibangun lebih dulu untuk mengurangi pekerjaan saat pencarian.", "Daftar isi supaya tidak membaca seluruh buku."], ["Ground truth", "Hasil exact kNN, dipakai sebagai acuan evaluasi.", "Kunci jawaban."], ["recall@10", "|hasil index ∩ 10 nearest neighbor sebenarnya| / 10, dirata-rata semua query.", "Dari 10 jawaban benar, berapa yang ketemu."], ["Node, edge, graph", "Graph adalah himpunan node (simpul) dan edge (sisi) yang menghubungkan pasangan node.", "Titik, garis penghubung, dan jaringan yang terbentuk."], ["Layer, entry point", "Layer: lapisan graph; lapisan atas berisi subset node yang makin sedikit. Entry point: node awal pencarian.", "Tingkatan peta, dan pintu masuknya."], ["M", "Jumlah koneksi yang dibuat untuk node baru dan acuan batas derajat (jumlah edge) node; di hnswlib lapisan terbawah boleh 2×M. Naik: recall cenderung naik, memori dan waktu build bertambah.", "Berapa banyak jalan yang boleh dimiliki tiap titik."], ["efConstruction", "Ukuran daftar candidate dinamis saat mencari neighbor untuk node baru. Naik: kualitas sambungan cenderung naik, build lebih lama.", "Seberapa teliti memilih neighbor."], ["ef", "Ukuran daftar candidate dinamis saat search; minimal k. Naik: recall cenderung naik, search lebih lambat. Tidak perlu build ulang.", "Seberapa lebar mencari jawaban."], ["QPS", "Jumlah query yang diselesaikan per detik (throughput).", "Secepat apa melayani banyak pertanyaan."], ["p99 latency", "Persentil ke-99 dari waktu respons: 99% query selesai dalam waktu itu atau lebih cepat.", "Waktu tunggu si \"hampir paling apes\"."], ["Tombstone / mark_deleted", "Penghapusan logis: node ditandai terhapus dan dikeluarkan dari hasil, tetapi tetap ada di graph.", "Dicoret, tapi belum dibuang."], ["Full rebuild", "Konstruksi ulang index dari nol hanya dengan data yang tersisa.", "Bikin peta baru."], ["Compaction", "Proses latar yang menulis ulang data untuk membuang entri terhapus atau usang; dikenal dari LSM tree (struktur penyimpanan yang menulis data bertahap lalu menggabungkannya).", "Bersih-bersih berkala."], ["Seed", "Nilai awal pembangkit bilangan acak yang menentukan urutan angkanya.", "Nomor resep acak, supaya bisa diulang."], ["Baseline", "Metode atau kondisi pembanding untuk menilai hasil.", "Patokan."], ["Threats to validity", "Faktor yang bisa membuat kesimpulan keliru atau tidak berlaku umum.", "Alasan kenapa aku bisa salah."]].forEach(([t,i,x])=>$('gl').insertAdjacentHTML('beforeend',`<details><summary>${t}</summary><div><b>Ilmiah:</b> ${i}</div><div><b>Simpelnya:</b> ${x}</div></details>`));
+
+/* 1c: animation */
+const AP={A:[3,2],B:[2,4],C:[5,5],D:[1,1],E:[6,2],F:[7,6]},AQ=[2,2],AK=Object.keys(AP),AD=k=>d2(AP[k],AQ),XY=p=>[40+(p[0]-1)*60,300-(p[1]-1)*50];
+let at=0,bad=false,timer=null,frames;
+function annFrames(){const E=bad?['CE','CB','BA','FD','EF']:['CE','CB','BA','AD','EF'],G={};AK.forEach(k=>G[k]=[]);E.forEach(([a,b])=>{G[a].push(b);G[b].push(a)});
+const seen=['C'];let cand=['C'],res=['C'];const f=[{E,seen:['C'],fresh:['C'],res:['C'],msg:'Mulai di C.'}];
+while(cand.length){cand.sort((a,b)=>AD(a)-AD(b));const c=cand.shift();if(res.length>=3&&AD(c)>AD(res[2]))break;
+const fresh=G[c].filter(n=>!seen.includes(n));for(const n of fresh){seen.push(n);if(res.length<3||AD(n)<AD(res[2])){cand.push(n);res=[...res,n].sort((a,b)=>AD(a)-AD(b)).slice(0,3)}}
+f.push({E,at:c,seen:[...seen],fresh,res:[...res],msg:'Expand '+c+': '+(fresh.length?'hitung '+fresh.join(', '):'tidak ada titik baru')+'.'})}
+f.push({E,seen:[...seen],fresh:[],res:[...res],msg:'Selesai.',done:true});return f}
+function scene(svg,E,seen,fresh,win,at){svg.innerHTML='';const q=XY(AQ);
+fresh.forEach(k=>seg(svg,q,XY(AP[k]),'var(--acc)',2).setAttribute('stroke-dasharray','6 5'));
+E.forEach(([a,b])=>seg(svg,XY(AP[a]),XY(AP[b]),'var(--mute)',2));
+AK.forEach(k=>{const p=XY(AP[k]);const c=dot(svg,p,k===at?20:15,win.includes(k)?'var(--ok)':fresh.includes(k)?'var(--acc)':seen.includes(k)?'var(--mute)':'var(--line)');
+el(svg,'text',{x:p[0],y:p[1]+5,'text-anchor':'middle',style:'fill:var(--ink);font-weight:700'}).textContent=k;
+if(seen.includes(k))el(svg,'text',{x:p[0],y:p[1]-22,'text-anchor':'middle',style:'fill:var(--ink);font-size:13px'}).textContent=AD(k)});
+star(svg,q)}
+function anim(){const n=Math.min(at+1,6),done=at>=6,done_=AK.slice().sort((a,b)=>AD(a)-AD(b)).slice(0,3);
+scene($('anL'),[],AK.slice(0,n),done?[]:[AK[n-1]],done?done_:[]);
+$('anLt').innerHTML=`Jarak dihitung: <b>${n}</b>/6. `+(done?'Urutkan → <b>'+done_.join(', ')+'</b>':'Hitung '+AK[n-1]+'.');
+const f=frames[Math.min(at,frames.length-1)];scene($('anR'),f.E,f.seen,f.fresh,f.done?f.res:[],f.at);
+$('anRt').innerHTML=`Jarak dihitung: <b>${f.seen.length}</b>/6. ${f.msg}<br>3 terbaik: <b>${f.res.join(', ')}</b>`+(f.done?` · recall@3 = ${f.res.filter(k=>done_.includes(k)).length}/3`:'')}
+const last=()=>Math.max(6,frames.length-1);
+function stop(){clearInterval(timer);timer=null;$('anPlay').textContent='▶ Putar'}
+function reset(){stop();at=0;frames=annFrames();anim()}
+function next(){if(at<last()){at++;anim()}if(at>=last())stop()}
+$('anPlay').onclick=()=>{if(timer)return stop();if(at>=last()){at=0;anim()}timer=setInterval(next,1200);$('anPlay').textContent='⏸ Jeda'};
+$('anNext').onclick=()=>{stop();next()};$('anReset').onclick=reset;
+$('anBad').onclick=()=>{bad=!bad;$('anBad').textContent='Graph: '+(bad?'A–D diganti F–D':'normal');reset()};
+reset();
+</script>
+</body></html>
